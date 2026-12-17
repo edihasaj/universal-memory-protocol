@@ -3,6 +3,7 @@
   "version": "1.0.5",
   "description": "Universal Memory Protocol (UMP) - reference SDK and minimal server: portable signed memory records, six negotiated operations, MCP/HTTP/file bindings.",
   "type": "module",
+  "packageManager": "pnpm@11.28.8",
   "license": "MIT",
   "homepage": "https://universalmemoryprotocol.io",
   "repository": {
