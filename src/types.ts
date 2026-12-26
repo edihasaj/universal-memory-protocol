@@ -102,7 +102,7 @@ export interface Provenance {
 }
 
 export interface Consent {
-  /** ISO-8601 duration; max time to retain. */
+  /** ISO-8601 retention duration from time.created (SPEC §2.7). */
   retention?: string;
   exportable?: boolean;
   /** JSON-paths to strip when crossing a visibility boundary. */

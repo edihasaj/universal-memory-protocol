@@ -167,6 +167,26 @@ The privacy gap nobody else specifies, made machine-readable and *in the record*
 export/share). A conforming store MUST honor `retention` (tombstone on expiry)
 and MUST apply `redact` before emitting a record across a `visibility` boundary.
 
+When present, `consent.retention` MUST be a complete ISO-8601 duration string
+starting with `P`. It supports nonnegative integers in date components
+(`Y`, `M`, `W`, `D`) and time components (`H`, `M`, `S`), in that order.
+Only seconds may have a fractional part. At least one component is required.
+The `T` separator is required before time components and must be followed by
+at least one time component. A server MUST reject a write with an invalid
+retention value using `invalid_record` and identify `consent.retention` in
+the error. Examples of invalid values include `"P"`, `"PT"`, `"P1DT"`,
+`"Pbanana"`, `""`, `null`, and `1`.
+
+The reference implementation adds the duration to `time.created` and
+tombstones on access at or after that deadline. It converts a year to 365
+days, a month to 30 days, a week to 7 days, and a day to 24 hours, then sums
+the components in milliseconds. The sum must be finite. For example, `P1D`
+keeps the record for one day, `PT1.5S` for 1.5 seconds, and `P0D` expires at
+creation. Omission sets no retention deadline. Existing records with malformed
+retention may still be read and MUST NOT be tombstoned on the basis of that
+value. A revision that carries the malformed value into a successor is
+subject to the same write validation.
+
 ### 2.8 Integrity
 
 Content-addressed (`blake3` of canonicalized record minus `integrity`) and signed

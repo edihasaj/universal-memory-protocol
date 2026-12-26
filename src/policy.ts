@@ -1,3 +1,4 @@
+import { parseRetentionMs } from "./retention.ts";
 import type { MemoryRecord, MemoryScope } from "./types.ts";
 
 /**
@@ -43,29 +44,10 @@ export function recordForScope(
 }
 
 export function retentionExpired(record: MemoryRecord, now: Date): boolean {
-  const retention = record.consent?.retention;
-  if (!retention) return false;
+  const duration = parseRetentionMs(record.consent?.retention);
+  if (duration === undefined) return false;
   const created = Date.parse(record.time.created);
-  const duration = parseIsoDurationMs(retention);
-  if (Number.isNaN(created) || duration === undefined) return false;
-  return created + duration <= now.getTime();
-}
-
-function parseIsoDurationMs(duration: string): number | undefined {
-  const m =
-    /^P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$/.exec(duration);
-  if (!m) return undefined;
-  const [, years, months, weeks, days, hours, minutes, seconds] = m;
-  const day = 86_400_000;
-  return (
-    Number(years ?? 0) * 365 * day +
-    Number(months ?? 0) * 30 * day +
-    Number(weeks ?? 0) * 7 * day +
-    Number(days ?? 0) * day +
-    Number(hours ?? 0) * 3_600_000 +
-    Number(minutes ?? 0) * 60_000 +
-    Number(seconds ?? 0) * 1000
-  );
+  return !Number.isNaN(created) && created + duration <= now.getTime();
 }
 
 function deletePath(obj: Record<string, unknown>, segs: string[]): void {

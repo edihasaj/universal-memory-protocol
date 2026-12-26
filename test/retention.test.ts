@@ -1,0 +1,273 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { IncomingMessage, ServerResponse } from "node:http";
+import { Socket } from "node:net";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { expect, it, vi } from "vitest";
+import {
+  createHttpHandler,
+  createMcpServer,
+  InMemoryAuditLog,
+  InMemoryStore,
+  JsonFileStore,
+  retentionExpired,
+  UmpServer,
+  UMP_VERSION,
+  validateDraft,
+  type ChangeEvent,
+  type MemoryDraft,
+  type MemoryStore,
+} from "../src/index.ts";
+import portableSchema from "../src/schema/ump-record.schema.json" with { type: "json" };
+
+const created = "2026-06-01T10:00:00.000Z";
+const day = 86_400_000;
+const scope = { owner: "did:key:zRetentionOwner", visibility: "private" } as const;
+const malformed = ["P", "PT", "P1DT", "Pbanana", "", null, 0, 5, "P1D\n", "P1.5D"];
+const overflow = `P${"9".repeat(310)}D`;
+const invalidRecord = { code: "invalid_record", message: expect.stringContaining("consent.retention") };
+
+function draft(text = "retention note"): MemoryDraft {
+  return { kind: "semantic", body: { text }, scope };
+}
+
+function withRetention(record: MemoryDraft, value: unknown): MemoryDraft {
+  return { ...record, consent: { retention: value as string } };
+}
+
+function testServer(store: MemoryStore = new InMemoryStore(), now = () => new Date(created)) {
+  const server = new UmpServer({
+    name: "retention-test",
+    version: "0",
+    store,
+    now,
+    audit: new InMemoryAuditLog({ now }),
+  });
+  const listener = vi.fn<(event: ChangeEvent) => void>();
+  const unsubscribe = server.subscribe(listener, scope);
+  return { server, listener, unsubscribe };
+}
+
+async function connectMcp(server: UmpServer) {
+  const mcp = createMcpServer(server);
+  const client = new Client({ name: "retention-test-client", version: "0" });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await Promise.all([mcp.connect(serverTransport), client.connect(clientTransport)]);
+  return { client, close: () => Promise.all([client.close(), mcp.close()]) };
+}
+
+async function httpRemember(handler: ReturnType<typeof createHttpHandler>, body: unknown) {
+  const request = new IncomingMessage(new Socket());
+  request.method = "POST";
+  request.url = "/ump/remember";
+  const response = new ServerResponse(request);
+  const end = vi.spyOn(response, "end").mockReturnValue(response);
+  const handled = handler(request, response);
+  request.push(JSON.stringify(body));
+  request.push(null);
+  await handled;
+  return { status: response.statusCode, body: JSON.parse(String(end.mock.calls[0]?.[0])) };
+}
+
+it("rejects malformed retention before writing", async () => {
+  const store = new InMemoryStore();
+  const { server, listener, unsubscribe } = testServer(store);
+  const mcp = await connectMcp(server);
+  const handler = createHttpHandler(server);
+  try {
+    const sdkDraft = draft();
+    const httpDraft = draft("HTTP retention note");
+    const mcpDraft = draft("MCP retention note");
+    const duplicate = draft("seeded duplicate");
+    await server.remember(duplicate);
+    const recordsBefore = structuredClone(await store.all());
+    const auditBefore = await server.audit({ op: "remember" });
+    const put = vi.spyOn(store, "put");
+    const findDuplicate = vi.spyOn(store, "findDuplicate");
+    listener.mockClear();
+
+    for (const [sdkInput, httpInput, mcpInput] of [
+      [sdkDraft, httpDraft, mcpDraft] as const,
+      [duplicate, duplicate, duplicate] as const,
+    ]) {
+      for (const retention of [...malformed, overflow]) {
+        await expect(server.remember(withRetention(sdkInput, retention))).rejects.toMatchObject(invalidRecord);
+        const http = await httpRemember(handler, withRetention(httpInput, retention));
+        expect(http.status).toBe(400);
+        expect(http.body.error).toMatchObject(invalidRecord);
+
+        const rejected = withRetention(mcpInput, retention);
+        for (const args of [{ ...rejected }, { record: rejected }]) {
+          const mcpResult = await mcp.client.callTool({ name: "ump.remember", arguments: args });
+          expect(mcpResult).toMatchObject({
+            isError: true,
+            content: [{ type: "text", text: expect.stringContaining("consent.retention") }],
+          });
+        }
+      }
+    }
+
+    expect(put).not.toHaveBeenCalled();
+    expect(findDuplicate).not.toHaveBeenCalled();
+    expect(await store.all()).toEqual(recordsBefore);
+    expect(listener).not.toHaveBeenCalled();
+    expect(await server.audit({ op: "remember" })).toEqual(auditBefore);
+
+    const sdkRetry = await server.remember(withRetention(sdkDraft, "P1D"));
+    expect(sdkRetry.result).toBe("created");
+    const httpRetry = await httpRemember(handler, withRetention(httpDraft, "P1D"));
+    expect(httpRetry).toMatchObject({ status: 200, body: { result: "created" } });
+    const mcpRetry = await mcp.client.callTool({
+      name: "ump.remember",
+      arguments: { record: withRetention(mcpDraft, "P1D") },
+    });
+    expect(mcpRetry).toMatchObject({
+      content: [{ type: "text", text: expect.stringContaining('"result":"created"') }],
+    });
+    expect((await store.all()).map((record) => record.consent?.retention)).toEqual([
+      undefined, "P1D", "P1D", "P1D",
+    ]);
+  } finally {
+    unsubscribe();
+    await mcp.close();
+  }
+});
+
+it("honors valid retention and its expiry boundary", async () => {
+  const start = Date.parse(created);
+  let instant = start;
+  const now = () => new Date(instant);
+  const { server, listener, unsubscribe } = testServer(new InMemoryStore(), now);
+  try {
+    const { id } = await server.remember(withRetention(draft(), "P1D"));
+    const record = await server.get(id);
+    const recall = () => server.recall({
+      query: record.body.text, scope, filter: { valid_at: now().toISOString() },
+    });
+
+    instant = start + day - 1;
+    expect((await recall()).results.map((hit) => hit.record.id)).toEqual([id]);
+    expect((await server.get(id)).lifecycle?.status).toBe("active");
+    instant += 1;
+    expect((await recall()).results).toEqual([]);
+    expect((await server.audit({ op: "recall" })).map((event) => event.meta?.count)).toEqual([1, 0]);
+    expect(await server.get(id)).toMatchObject({
+      id, lifecycle: { status: "tombstoned" }, time: { valid_to: now().toISOString() },
+    });
+    expect((await recall()).results).toEqual([]);
+    expect(listener.mock.calls.map(([event]) => [event.type, event.id])).toEqual([
+      ["created", id], ["tombstoned", id],
+    ]);
+
+    const durations = [
+      ["P1Y", 365 * day], ["P1M", 30 * day], ["P1W", 7 * day],
+      ["PT1H", 3_600_000], ["PT1M", 60_000], ["PT1.5S", 1500],
+      ["P1Y2M3W4DT5H6M7.5S", 450 * day + 5 * 3_600_000 + 6 * 60_000 + 7500],
+      ["P0D", 0], ["PT0S", 0],
+    ] as const;
+    for (const [retention, duration] of durations) {
+      const retained = { ...record, consent: { retention } };
+      expect(retentionExpired(retained, new Date(start + duration - 1)), retention).toBe(false);
+      expect(retentionExpired(retained, new Date(start + duration)), retention).toBe(true);
+    }
+    const { id: noRetention } = await server.remember(draft("unbounded memory"));
+    instant += 365 * day;
+    expect((await server.get(noRetention)).lifecycle?.status).toBe("active");
+  } finally {
+    unsubscribe();
+  }
+});
+
+it("opens legacy records without expiring them from malformed retention", async () => {
+  const directory = await mkdtemp("/tmp/ump-retention-");
+  try {
+    const path = join(directory, "legacy.ump.json");
+    const active = [...malformed, overflow].map((retention, index) => ({
+      ...draft("legacy retention note"),
+      ump: UMP_VERSION,
+      id: `urn:ump:${String.fromCharCode(97 + index)}`,
+      time: { created, valid_from: created, valid_to: null },
+      lifecycle: { status: "active" },
+      superseded_by: [],
+      consent: { retention },
+    }));
+    const tombstone = {
+      ...active[0]!, id: "urn:ump:tombstone", lifecycle: { status: "tombstoned" },
+      time: { created, valid_from: created, valid_to: created },
+    };
+    const fixture = JSON.stringify([...active, tombstone]);
+    await writeFile(path, fixture);
+
+    const store = await JsonFileStore.open(path);
+    const now = () => new Date("2026-06-04T10:00:00Z");
+    const { server, listener, unsubscribe } = testServer(store, now);
+    try {
+      const { results } = await server.recall({
+        query: "legacy retention note", scope,
+        limit: active.length + 1, filter: { valid_at: now().toISOString() },
+      });
+      expect(results.map((hit) => hit.record.id).sort()).toEqual(active.map(({ id }) => id));
+      for (const record of active) {
+        expect(await server.get(record.id, scope)).toEqual(record);
+        await expect(server.revise({
+          id: record.id, patch: { body: { text: "updated legacy note" } },
+        })).rejects.toMatchObject(invalidRecord);
+        expect(await store.get(record.id)).toEqual(record);
+      }
+      expect(await server.get(tombstone.id, scope)).toEqual(tombstone);
+      expect(await store.all()).toHaveLength(active.length + 1);
+      expect(listener).not.toHaveBeenCalled();
+      expect(await server.audit({ op: "revise" })).toEqual([]);
+      expect(await readFile(path, "utf8")).toBe(fixture);
+    } finally {
+      unsubscribe();
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+interface SchemaNode {
+  [keyword: string]: unknown;
+  required?: string[];
+  properties?: Record<string, SchemaNode>;
+}
+
+it("publishes matching retention rules for portable records and MCP", async () => {
+  const { server, unsubscribe } = testServer();
+  const mcp = await connectMcp(server);
+  try {
+    const { tools } = await mcp.client.listTools();
+    const remember = tools.find((tool) => tool.name === "ump.remember");
+    expect(remember).toBeDefined();
+    const flat = remember!.inputSchema as SchemaNode;
+    const wrapped = flat.properties?.record;
+    expect(wrapped).toBeDefined();
+    const publishedPattern = portableSchema.properties.consent.properties.retention.pattern;
+    const schemas: SchemaNode[] = [portableSchema, flat, wrapped!];
+    for (const record of schemas) {
+      const consent = record.properties?.consent;
+      expect(record.required ?? []).not.toContain("consent");
+      expect(consent?.required ?? []).not.toContain("retention");
+      expect(consent?.properties?.retention).toMatchObject({
+        type: "string", pattern: publishedPattern,
+      });
+    }
+
+    const syntax = new RegExp(publishedPattern);
+    for (const retention of malformed) {
+      expect(typeof retention === "string" && syntax.test(retention)).toBe(false);
+      expect(validateDraft(withRetention(draft(), retention))).toContainEqual(invalidRecord.message);
+    }
+    for (const retention of ["P1D", "PT1.5S", "P0D", "P1Y2M3W4DT5H6M7S"]) {
+      expect(syntax.test(retention)).toBe(true);
+      expect(validateDraft(withRetention(draft(), retention))).toEqual([]);
+    }
+    expect(validateDraft({ ...draft(), consent: {} })).toEqual([]);
+    expect(validateDraft(draft())).toEqual([]);
+  } finally {
+    unsubscribe();
+    await mcp.close();
+  }
+});
