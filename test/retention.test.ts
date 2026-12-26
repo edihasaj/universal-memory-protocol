@@ -1,6 +1,7 @@
+import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { IncomingMessage, ServerResponse } from "node:http";
-import { Socket } from "node:net";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -57,25 +58,25 @@ async function connectMcp(server: UmpServer) {
   return { client, close: () => Promise.all([client.close(), mcp.close()]) };
 }
 
-async function httpRemember(handler: ReturnType<typeof createHttpHandler>, body: unknown) {
-  const request = new IncomingMessage(new Socket());
-  request.method = "POST";
-  request.url = "/ump/remember";
-  const response = new ServerResponse(request);
-  const end = vi.spyOn(response, "end").mockReturnValue(response);
-  const handled = handler(request, response);
-  request.push(JSON.stringify(body));
-  request.push(null);
-  await handled;
-  return { status: response.statusCode, body: JSON.parse(String(end.mock.calls[0]?.[0])) };
+async function httpRemember(endpoint: string, body: unknown) {
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  expect(response.headers.get("content-type")).toBe("application/json");
+  return { status: response.status, body: await response.json() };
 }
 
 it("rejects malformed retention before writing", async () => {
   const store = new InMemoryStore();
   const { server, listener, unsubscribe } = testServer(store);
   const mcp = await connectMcp(server);
-  const handler = createHttpHandler(server);
+  const httpServer = createServer(createHttpHandler(server));
   try {
+    await once(httpServer.listen(0, "127.0.0.1"), "listening");
+    const { port } = httpServer.address() as AddressInfo;
+    const endpoint = `http://127.0.0.1:${port}/ump/remember`;
     const sdkDraft = draft();
     const httpDraft = draft("HTTP retention note");
     const mcpDraft = draft("MCP retention note");
@@ -93,9 +94,8 @@ it("rejects malformed retention before writing", async () => {
     ]) {
       for (const retention of [...malformed, overflow]) {
         await expect(server.remember(withRetention(sdkInput, retention))).rejects.toMatchObject(invalidRecord);
-        const http = await httpRemember(handler, withRetention(httpInput, retention));
-        expect(http.status).toBe(400);
-        expect(http.body.error).toMatchObject(invalidRecord);
+        const http = await httpRemember(endpoint, withRetention(httpInput, retention));
+        expect(http).toMatchObject({ status: 400, body: { error: invalidRecord } });
 
         const rejected = withRetention(mcpInput, retention);
         for (const args of [{ ...rejected }, { record: rejected }]) {
@@ -116,7 +116,7 @@ it("rejects malformed retention before writing", async () => {
 
     const sdkRetry = await server.remember(withRetention(sdkDraft, "P1D"));
     expect(sdkRetry.result).toBe("created");
-    const httpRetry = await httpRemember(handler, withRetention(httpDraft, "P1D"));
+    const httpRetry = await httpRemember(endpoint, withRetention(httpDraft, "P1D"));
     expect(httpRetry).toMatchObject({ status: 200, body: { result: "created" } });
     const mcpRetry = await mcp.client.callTool({
       name: "ump.remember",
@@ -130,7 +130,12 @@ it("rejects malformed retention before writing", async () => {
     ]);
   } finally {
     unsubscribe();
-    await mcp.close();
+    await Promise.all([
+      mcp.close(),
+      httpServer.listening && new Promise<void>((resolve, reject) => {
+        httpServer.close((error) => error ? reject(error) : resolve());
+      }),
+    ]);
   }
 });
 
