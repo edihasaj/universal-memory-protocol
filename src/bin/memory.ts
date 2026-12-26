@@ -11,9 +11,10 @@
  * so records stay owned, signed, and verifiable. Config via env:
  *
  *   UMP_DIR   data directory            (default: ~/.ump)
- *   UMP_STORE json | markdown           (default: json)
- *   UMP_HTTP  also serve HTTP on a port (default: off; stdio only)
+ *   UMP_STORE json | markdown           (unset: json)
+ *   UMP_HTTP  decimal port 1-65535      (unset: stdio only)
  *   UMP_AUDIT on | off                  (default: on; signed audit trail §9)
+ * UMP_STORE and UMP_HTTP reject empty values.
  */
 
 import { homedir } from "node:os";
@@ -30,9 +31,11 @@ import {
   generateKeyPair,
   type KeyPair,
 } from "../index.ts";
+import { readHttpPort, readStoreKind } from "../cli/config.ts";
 
+const storeKind = readStoreKind();
+const httpPort = readHttpPort();
 const dir = process.env.UMP_DIR || join(homedir(), ".ump");
-const storeKind = process.env.UMP_STORE || "json";
 const auditOn = process.env.UMP_AUDIT !== "off";
 mkdirSync(dir, { recursive: true });
 
@@ -56,8 +59,7 @@ const server = new UmpServer({
   audit,
 });
 
-const httpPort = process.env.UMP_HTTP ? Number(process.env.UMP_HTTP) : undefined;
-if (httpPort) {
+if (httpPort !== undefined) {
   createHttpServer(server, { wellKnown: { owner: key.did } }).listen(httpPort, () => {
     log(`HTTP binding on :${httpPort}`);
   });

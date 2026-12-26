@@ -4,6 +4,9 @@
  *   node --experimental-strip-types src/bin/serve.ts            # MCP over stdio
  *   UMP_HTTP=4000 node --experimental-strip-types src/bin/serve.ts  # + HTTP binding
  *
+ * UMP_HTTP accepts a decimal port from 1 to 65535. Unset it for stdio only.
+ * An empty value is invalid.
+ *
  * Uses an in-memory store + a fresh signing key. A real deployment persists the
  * store and loads the operator key from secure storage.
  */
@@ -14,7 +17,9 @@ import { InMemoryStore } from "../store.ts";
 import { generateKeyPair } from "../integrity.ts";
 import { createMcpServer } from "../bindings/mcp.ts";
 import { createHttpServer } from "../bindings/http.ts";
+import { readHttpPort } from "../cli/config.ts";
 
+const httpPort = readHttpPort();
 const key = generateKeyPair();
 const ump = new UmpServer({
   name: "ump-ref",
@@ -24,8 +29,7 @@ const ump = new UmpServer({
   key,
 });
 
-const httpPort = process.env.UMP_HTTP ? Number(process.env.UMP_HTTP) : undefined;
-if (httpPort) {
+if (httpPort !== undefined) {
   createHttpServer(ump).listen(httpPort, () => {
     process.stderr.write(`[ump] HTTP binding on :${httpPort} (owner ${key.did})\n`);
   });

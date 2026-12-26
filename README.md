@@ -46,8 +46,10 @@ The server exposes:
 - `ump.forget`
 - `ump.feedback`
 
-By default, `ump-memory` stores portable records in `~/.ump/memory.ump.json`.
-Set `UMP_STORE=markdown` to store human-editable `*.ump.md` records instead.
+With `UMP_STORE` unset, `ump-memory` stores portable records in
+`~/.ump/memory.ump.json`. Set `UMP_STORE=markdown` to store human-editable
+`*.ump.md` records under `~/.ump/memory.d`. See [CLI configuration](#cli-configuration)
+for accepted values and overrides.
 
 ## Implement It
 
@@ -334,6 +336,18 @@ ump --help
 
 No install? Use `npx -y @universalmemoryprotocol/core ump <command>`. MCP hosts point at the bin
 directly: `{ "command": "npx", "args": ["-y", "@universalmemoryprotocol/core", "ump-memory"] }`.
+
+### CLI configuration
+
+| Setting | Commands | Accepted values | When omitted |
+| --- | --- | --- | --- |
+| `UMP_STORE` or `--store` | `ump-memory`, `ump memory` | `json` or `markdown` | JSON |
+| `UMP_HTTP` or `--http` | `ump-memory`, `ump memory`, `ump-serve`, `ump serve` | Decimal digits for a port from `1` to `65535` | MCP over stdio only |
+
+Use `--store` on `ump memory` and `--http` on `ump memory` or `ump serve`.
+An explicit flag takes precedence over its environment variable. Empty values
+are invalid. To use the JSON default or disable HTTP, omit the corresponding
+flag and unset `UMP_STORE` or `UMP_HTTP`, respectively.
 
 From a clone (no build needed):
 
