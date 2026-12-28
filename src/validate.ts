@@ -14,6 +14,7 @@ import {
   type RecallRequest,
   type Visibility,
 } from "./types.ts";
+import { parseRetentionMs } from "./retention.ts";
 import { rfc3339Timestamp } from "./time.ts";
 
 const KINDS: MemoryKind[] = ["semantic", "episodic", "procedural", "working", "identity"];
@@ -50,8 +51,11 @@ export function validateDraft(d: MemoryDraft): string[] {
     req(ACTOR_KINDS.includes(d.provenance.actor_kind), `provenance.actor_kind must be ${ACTOR_KINDS.join("|")}`);
     req(d.provenance.method, "provenance.method is required when provenance present");
   }
-  if (d.consent?.retention && !/^P/.test(d.consent.retention)) {
-    errs.push("consent.retention must be an ISO-8601 duration (starts with P)");
+  const retention = d.consent?.retention;
+  if (retention !== undefined && parseRetentionMs(retention) === undefined) {
+    errs.push(
+      "consent.retention must be a supported ISO-8601 duration with a finite millisecond value (for example, P1D or PT1.5S)",
+    );
   }
   errs.push(...validateTime(d.time));
   return errs;

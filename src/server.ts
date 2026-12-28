@@ -46,6 +46,7 @@ import {
   recordVisibleForScope,
   retentionExpired,
 } from "./policy.ts";
+import { normalizeStoredRetention } from "./retention.ts";
 
 /** A record-change event emitted to `subscribe` listeners (SPEC §3.8). */
 export interface ChangeEvent {
@@ -276,6 +277,13 @@ export class UmpServer {
       superseded_by: [],
       integrity: undefined,
     };
+    // A legacy spelling carried over from the prior would fail write validation.
+    if (draft.consent?.retention !== undefined) {
+      draft.consent = {
+        ...draft.consent,
+        retention: normalizeStoredRetention(draft.consent.retention),
+      };
+    }
 
     // Validate the successor so a malformed patch (e.g. a list `body`) can't
     // silently change the record shape returned by a subsequent `get`.

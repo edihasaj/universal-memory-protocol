@@ -11,6 +11,7 @@ import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
+import { RETENTION_DURATION } from "../retention.ts";
 import type { UmpServer } from "../server.ts";
 import { UMP_VERSION, UmpError } from "../types.ts";
 
@@ -196,6 +197,13 @@ function toolDefs(ump: UmpServer, options: McpServerOptions): ToolDef[] {
       description: "Inclusive end of the successor's validity; null means open-ended.",
     },
   });
+  const consent = obj({
+    retention: {
+      ...str,
+      pattern: RETENTION_DURATION.source,
+      description: "ISO-8601 duration from record creation, with a finite millisecond value.",
+    },
+  });
   const memoryDraft = obj({
     ump: {
       ...str,
@@ -214,7 +222,7 @@ function toolDefs(ump: UmpServer, options: McpServerOptions): ToolDef[] {
     lifecycle,
     provenance: { type: "object" },
     relations,
-    consent: { type: "object" },
+    consent,
   }, ["kind", "body", "scope"]);
 
   // The audit tools are a reference-server facility (SPEC §9, non-normative),
@@ -320,7 +328,7 @@ function toolDefs(ump: UmpServer, options: McpServerOptions): ToolDef[] {
           lifecycle,
           provenance: { type: "object" },
           relations,
-          consent: { type: "object" },
+          consent,
           record: {
             description:
               "Alternatively wrap the complete draft here. It accepts the same fields " +
