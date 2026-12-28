@@ -182,10 +182,17 @@ tombstones on access at or after that deadline. It converts a year to 365
 days, a month to 30 days, a week to 7 days, and a day to 24 hours, then sums
 the components in milliseconds. The sum must be finite. For example, `P1D`
 keeps the record for one day, `PT1.5S` for 1.5 seconds, and `P0D` expires at
-creation. Omission sets no retention deadline. Existing records with malformed
-retention may still be read and MUST NOT be tombstoned on the basis of that
-value. A revision that carries the malformed value into a successor is
-subject to the same write validation.
+creation. Omission sets no retention deadline.
+
+Strictness applies to writes. Earlier releases accepted three further
+spellings, so the reference implementation still honors them on records that
+are already stored: `"P"` and `"PT"` mean zero (expired at creation), and a
+dangling `T` after date components is ignored (`"P1DT"` means `P1D`). A
+revision of such a record writes the successor with the strict spelling
+(`P0D` for zero). Existing records with any other malformed retention may
+still be read and MUST NOT be tombstoned on the basis of that value. A
+revision that carries such a value into a successor is subject to the same
+write validation.
 
 ### 2.8 Integrity
 

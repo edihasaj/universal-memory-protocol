@@ -25,8 +25,16 @@ import portableSchema from "../src/schema/ump-record.schema.json" with { type: "
 const created = "2026-06-01T10:00:00.000Z";
 const day = 86_400_000;
 const scope = { owner: "did:key:zRetentionOwner", visibility: "private" } as const;
-const malformed = ["P", "PT", "P1DT", "Pbanana", "", null, 0, 5, "P1D\n", "P1.5D"];
 const overflow = `P${"9".repeat(310)}D`;
+const malformed = ["P", "PT", "P1DT", "Pbanana", "", null, 0, 5, "P1D\n", "P1.5D"];
+const legacy = [
+  ["P", "P0D", 0],
+  ["PT", "P0D", 0],
+  ["P1DT", "P1D", day],
+  ["P1YT", "P1Y", 365 * day],
+  ["P1Y2M3W4DT", "P1Y2M3W4D", 450 * day],
+] as const;
+const unreadable = ["Pbanana", "", null, 0, 5, "P1D\n", "P1.5D", "P1DTT", overflow];
 const invalidRecord = { code: "invalid_record", message: expect.stringContaining("consent.retention") };
 
 function draft(text = "retention note"): MemoryDraft {
@@ -92,7 +100,7 @@ it("rejects malformed retention before writing", async () => {
       [sdkDraft, httpDraft, mcpDraft] as const,
       [duplicate, duplicate, duplicate] as const,
     ]) {
-      for (const retention of [...malformed, overflow]) {
+      for (const retention of [...malformed, ...legacy.map(([value]) => value), overflow]) {
         await expect(server.remember(withRetention(sdkInput, retention))).rejects.toMatchObject(invalidRecord);
         const http = await httpRemember(endpoint, withRetention(httpInput, retention));
         expect(http).toMatchObject({ status: 400, body: { error: invalidRecord } });
@@ -184,19 +192,58 @@ it("honors valid retention and its expiry boundary", async () => {
   }
 });
 
+function storedRecord(id: string, retention: unknown) {
+  return {
+    ...draft("legacy retention note"),
+    ump: UMP_VERSION,
+    id,
+    time: { created, valid_from: created, valid_to: null },
+    lifecycle: { status: "active" as const },
+    superseded_by: [],
+    consent: { retention: retention as string },
+  };
+}
+
+it("expires legacy retention spellings as earlier releases did", async () => {
+  const start = Date.parse(created);
+  for (const [retention, , duration] of legacy) {
+    const record = storedRecord("urn:ump:legacy", retention);
+    expect(retentionExpired(record, new Date(start + duration - 1)), retention).toBe(false);
+    expect(retentionExpired(record, new Date(start + duration)), retention).toBe(true);
+
+    const store = new InMemoryStore();
+    await store.put(record);
+    const { server, unsubscribe } = testServer(store, () => new Date(start + duration));
+    try {
+      expect((await server.get(record.id)).lifecycle?.status, retention).toBe("tombstoned");
+    } finally {
+      unsubscribe();
+    }
+  }
+});
+
+it("revises legacy records into the strict retention spelling", async () => {
+  for (const [retention, normalized] of legacy) {
+    const store = new InMemoryStore();
+    await store.put(storedRecord("urn:ump:legacy", retention));
+    const { server, unsubscribe } = testServer(store);
+    try {
+      const { id } = await server.revise({
+        id: "urn:ump:legacy", patch: { body: { text: "updated legacy note" } },
+      });
+      expect((await store.get(id))?.consent?.retention, retention).toBe(normalized);
+    } finally {
+      unsubscribe();
+    }
+  }
+});
+
 it("opens legacy records without expiring them from malformed retention", async () => {
   const directory = await mkdtemp("/tmp/ump-retention-");
   try {
     const path = join(directory, "legacy.ump.json");
-    const active = [...malformed, overflow].map((retention, index) => ({
-      ...draft("legacy retention note"),
-      ump: UMP_VERSION,
-      id: `urn:ump:${String.fromCharCode(97 + index)}`,
-      time: { created, valid_from: created, valid_to: null },
-      lifecycle: { status: "active" },
-      superseded_by: [],
-      consent: { retention },
-    }));
+    const active = unreadable.map((retention, index) =>
+      storedRecord(`urn:ump:${String.fromCharCode(97 + index)}`, retention));
     const tombstone = {
       ...active[0]!, id: "urn:ump:tombstone", lifecycle: { status: "tombstoned" },
       time: { created, valid_from: created, valid_to: created },

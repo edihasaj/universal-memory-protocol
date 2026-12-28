@@ -19,3 +19,20 @@ export function parseRetentionMs(value: unknown): number | undefined {
     Number(seconds ?? 0) * 1000;
   return Number.isFinite(duration) ? duration : undefined;
 }
+
+/**
+ * Earlier releases accepted "P", "PT" (zero) and a dangling "T" after date
+ * components, so stored records may carry them. Returns the strict spelling of
+ * those values and anything else unchanged. Writes of new records stay strict.
+ */
+export function normalizeStoredRetention<T>(value: T): T | string {
+  if (typeof value !== "string") return value;
+  if (value === "P" || value === "PT") return "P0D";
+  const trimmed = value.replace(/(\d[YMWD])T$/, "$1");
+  return trimmed !== value && RETENTION_DURATION.test(trimmed) ? trimmed : value;
+}
+
+/** Parse a persisted retention value, including the legacy spellings. */
+export function parseStoredRetentionMs(value: unknown): number | undefined {
+  return parseRetentionMs(normalizeStoredRetention(value));
+}

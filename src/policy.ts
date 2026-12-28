@@ -1,4 +1,4 @@
-import { parseRetentionMs } from "./retention.ts";
+import { parseStoredRetentionMs } from "./retention.ts";
 import type { MemoryRecord, MemoryScope } from "./types.ts";
 
 /**
@@ -44,7 +44,7 @@ export function recordForScope(
 }
 
 export function retentionExpired(record: MemoryRecord, now: Date): boolean {
-  const duration = parseRetentionMs(record.consent?.retention);
+  const duration = parseStoredRetentionMs(record.consent?.retention);
   if (duration === undefined) return false;
   const created = Date.parse(record.time.created);
   return !Number.isNaN(created) && created + duration <= now.getTime();
