@@ -8,6 +8,9 @@
  *   ump audit  [--verify] [--op <op>] [--actor <did>] [--limit <n>] [--dir <path>]
  *   ump conformance <url> [--token <cap>]
  *   ump demo
+ *
+ * --store overrides UMP_STORE (json or markdown, unset means json).
+ * --http overrides UMP_HTTP (decimal port 1-65535, unset means stdio only).
  */
 
 import { readFileSync } from "node:fs";
@@ -29,7 +32,8 @@ import {
   type ImportSource,
 } from "../index.ts";
 import { runConformance } from "../conformance.ts";
-import { resolveDir, loadOrCreateKey, openStore, type StoreKind } from "../cli/runtime.ts";
+import { readHttpPort, readStoreKind } from "../cli/config.ts";
+import { resolveDir, loadOrCreateKey, openStore } from "../cli/runtime.ts";
 import * as ui from "../cli/ui.ts";
 
 const VERSION = readVersion();
@@ -64,8 +68,9 @@ switch (cmd) {
 
 async function memory(): Promise<void> {
   if (flags.help || flags.h) return printCommandHelp("memory");
+  const kind = readStoreKind(flags.store);
+  const port = readHttpPort(flags.http);
   const dir = resolveDir(str(flags.dir));
-  const kind = (str(flags.store) ?? process.env.UMP_STORE ?? "json") as StoreKind;
   const key = loadOrCreateKey(dir);
   const { store, location } = await openStore(kind, dir);
   const auditOn = process.env.UMP_AUDIT !== "off" && !flags["no-audit"];
@@ -77,8 +82,7 @@ async function memory(): Promise<void> {
     name: "ump-memory", version: VERSION, conformance: "L2", store, key, audit,
   });
 
-  const port = httpPort();
-  if (port) createHttpServer(server, { wellKnown: { owner: key.did } }).listen(port, () => {});
+  if (port !== undefined) createHttpServer(server, { wellKnown: { owner: key.did } }).listen(port, () => {});
 
   summary("memory", { owner: key.did, data: location, store: kind, port, audit: auditOn });
   await createMcpServer(server, { owner: key.did }).connect(new StdioServerTransport());
@@ -118,13 +122,13 @@ async function audit(): Promise<void> {
 
 async function serve(): Promise<void> {
   if (flags.help || flags.h) return printCommandHelp("serve");
+  const port = readHttpPort(flags.http);
   const key = generateKeyPair();
   const server = new UmpServer({
     name: "ump-serve", version: VERSION, conformance: "L3",
     store: new InMemoryStore(), key,
   });
-  const port = httpPort();
-  if (port) createHttpServer(server, { wellKnown: { owner: key.did } }).listen(port, () => {});
+  if (port !== undefined) createHttpServer(server, { wellKnown: { owner: key.did } }).listen(port, () => {});
   summary("serve (ephemeral)", { owner: key.did, data: "in-memory", store: "memory", port });
   await createMcpServer(server, { owner: key.did }).connect(new StdioServerTransport());
 }
@@ -220,9 +224,15 @@ function printHelp(): void {
 }
 
 function printCommandHelp(name: string): void {
+  const httpHelp = "  --http overrides UMP_HTTP. Use a decimal port from 1 to 65535.\n" +
+    "  Omit --http and unset UMP_HTTP for MCP over stdio only. Empty values are invalid.";
   const help: Record<string, string> = {
-    memory: "ump memory [--http <port>] [--store json|markdown] [--dir <path>]\n\nPersistent MCP memory server. Stable operator key + records under ~/.ump.\nEnv: UMP_DIR, UMP_STORE, UMP_HTTP.",
-    serve: "ump serve [--http <port>]\n\nEphemeral in-memory reference server (nothing persisted).",
+    memory: "ump memory [--http <port>] [--store json|markdown] [--dir <path>]\n\n" +
+      "Persistent MCP memory server. Stable operator key + records under ~/.ump.\n\n" +
+      "  --dir overrides UMP_DIR. The default directory is ~/.ump.\n" +
+      "  --store overrides UMP_STORE. Use json or markdown.\n" +
+      "  Omit --store and unset UMP_STORE for JSON. Empty values are invalid.\n" + httpHelp,
+    serve: "ump serve [--http <port>]\n\nEphemeral in-memory reference server.\n\n" + httpHelp,
     import: "ump import --owner <did> [--project <repo>] [--kind agents|claude|recall|obsidian|generic_markdown] [--out <file>] <paths...>\n\nTranslate existing memory files into portable UMP records.",
     audit: "ump audit [--verify] [--op <op>] [--actor <did>] [--target <id>] [--limit <n>] [--dir <path>]\n\nRead the append-only, hash-chained audit trail under ~/.ump. --verify checks chain + signature integrity.",
     conformance: "ump conformance <url> [--token <cap>]\n\nProbe a UMP HTTP endpoint and report the highest level it proves.",
@@ -252,11 +262,6 @@ function summary(
 function short(id: string): string {
   if (id.length <= 24) return id;
   return `${id.slice(0, 16)}…${id.slice(-4)}`;
-}
-
-function httpPort(): number | undefined {
-  const v = str(flags.http) ?? process.env.UMP_HTTP;
-  return v ? Number(v) : undefined;
 }
 
 function str(v: string | boolean | undefined): string | undefined {
