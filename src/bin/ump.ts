@@ -294,6 +294,6 @@ function readVersion(): string {
   try {
     return JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version;
   } catch {
-    return "1.0.5";
+    return "1.0.6";
   }
 }

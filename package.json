@@ -1,6 +1,6 @@
 {
   "name": "@universalmemoryprotocol/core",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Universal Memory Protocol (UMP) - reference SDK and minimal server: portable signed memory records, six negotiated operations, MCP/HTTP/file bindings.",
   "type": "module",
   "packageManager": "pnpm@11.28.8",

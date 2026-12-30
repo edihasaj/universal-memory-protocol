@@ -52,7 +52,7 @@ const audit = auditOn
 
 const server = new UmpServer({
   name: "ump-memory",
-  version: "1.0.5",
+  version: "1.0.6",
   conformance: "L2",
   store,
   key,

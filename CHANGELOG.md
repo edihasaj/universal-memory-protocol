@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 1.0.6
+
+### Fixed
+- Stop `ump-memory`, `ump memory`, `ump-serve` and `ump serve` at startup when
+  the store or HTTP port setting is invalid. The message names the setting and
+  the accepted values, and no files are created.
+- Reject malformed `consent.retention` values before a record is written.
+  Stores that already hold such records still open, and those records are not
+  treated as expired.
+
+### Security
+- Build and test with patched `hono`, `@hono/node-server`, `cross-spawn`,
+  `vite` and `zod`.
+
 ## 1.0.5 - 2026-10-23
 
 ### Security

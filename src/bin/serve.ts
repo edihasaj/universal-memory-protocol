@@ -23,7 +23,7 @@ const httpPort = readHttpPort();
 const key = generateKeyPair();
 const ump = new UmpServer({
   name: "ump-ref",
-  version: "1.0.5",
+  version: "1.0.6",
   conformance: "L2",
   store: new InMemoryStore(),
   key,
