@@ -26,6 +26,15 @@ Redis, SQLite, or a vector DB? UMP wraps those rather than replacing them - see
 
 ## Use It Now
 
+### Set up with your AI agent
+
+Open the [agent setup guide](https://universalmemoryprotocol.io/agent-ready.md)
+or paste this prompt into your AI agent:
+
+```text
+Set me up on Universal Memory Protocol: https://universalmemoryprotocol.io/agent-ready.md
+```
+
 Add persistent UMP memory to any MCP host:
 
 ```jsonc
