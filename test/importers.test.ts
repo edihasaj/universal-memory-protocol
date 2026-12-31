@@ -61,26 +61,31 @@ describe("filesystem importers", () => {
     }
   });
 
-  it("CLI writes portable UMP JSON drafts", async () => {
+  it.each([
+    { name: "ump-import with separate values", entry: ["src/bin/import.ts"], inline: false },
+    { name: "ump import with separate values", entry: ["src/bin/ump.ts", "import"], inline: false },
+    { name: "ump import with inline values", entry: ["src/bin/ump.ts", "import"], inline: true },
+  ])("$name writes portable UMP JSON drafts", async ({ entry, inline }) => {
     const dir = await mkdtemp(join(tmpdir(), "ump-import-cli-"));
     try {
       const input = join(dir, "CLAUDE.md");
-      const out = join(dir, "import.ump.json");
+      const out = join(dir, "import=records.ump.json");
       await writeFile(input, "# Rules\nUse pnpm.", "utf8");
       await exec("node", [
         "--experimental-strip-types",
-        "src/bin/import.ts",
-        "--owner",
-        OWNER,
+        ...entry,
+        ...(inline ? [`--owner=${OWNER}`] : ["--owner", OWNER]),
         "--project",
         "p",
-        "--out",
-        out,
+        ...(inline ? [`--out=${out}`] : ["--out", out]),
         input,
       ]);
       const records = JSON.parse(await readFile(out, "utf8"));
-      expect(records[0].kind).toBe("procedural");
-      expect(records[0].scope.owner).toBe(OWNER);
+      expect(records).toMatchObject([{
+        kind: "procedural",
+        scope: { owner: OWNER, project: "p" },
+        body: { text: "Use pnpm." },
+      }]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

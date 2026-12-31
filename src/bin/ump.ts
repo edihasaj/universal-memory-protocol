@@ -276,7 +276,10 @@ function parseArgs(argv: string[]): {
   const positionals: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
-    if (a.startsWith("--")) {
+    if (a.startsWith("--owner=") || a.startsWith("--out=")) {
+      const equals = a.indexOf("=");
+      flags[a.slice(2, equals)] = a.slice(equals + 1);
+    } else if (a.startsWith("--")) {
       const key = a.slice(2);
       const next = argv[i + 1];
       if (next === undefined || next.startsWith("--")) flags[key] = true;

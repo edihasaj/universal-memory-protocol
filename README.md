@@ -343,6 +343,8 @@ ump demo                      # the cross-vendor round-trip
 ump --help
 ```
 
+`ump import` also accepts `--owner=value` and `--out=value`.
+
 No install? Use `npx -y @universalmemoryprotocol/core ump <command>`. MCP hosts point at the bin
 directly: `{ "command": "npx", "args": ["-y", "@universalmemoryprotocol/core", "ump-memory"] }`.
 
