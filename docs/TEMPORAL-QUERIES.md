@@ -44,8 +44,9 @@ with older UMP records and remains queryable according to the store's normal
 current-record behavior.
 
 Temporal timestamps must be RFC 3339 values with a timezone and up to three
-fractional-second digits (millisecond precision). Higher precision is rejected
-rather than silently rounded.
+fractional-second digits (millisecond precision). The server rejects impossible
+dates, date-only values, and higher precision. Direct store searches with such
+a `valid_at` value return no results.
 
 ## MCP tools
 

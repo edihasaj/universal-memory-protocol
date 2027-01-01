@@ -62,6 +62,17 @@ export function isRfc3339(value: unknown): value is string {
   return rfc3339Timestamp(value) !== undefined;
 }
 
+/** Match a parsed instant against a record's inclusive validity window. */
+export function matchesValidityAt(time: MemoryTime, at: number): boolean {
+  const from = time.valid_from === undefined
+    ? -Infinity
+    : rfc3339Timestamp(time.valid_from);
+  const to = time.valid_to === undefined || time.valid_to === null
+    ? Infinity
+    : rfc3339Timestamp(time.valid_to);
+  return from !== undefined && to !== undefined && from <= at && at <= to;
+}
+
 /**
  * Close a prior validity window at a successor's start without extending an
  * already-bounded prior window. A later successor leaves a legitimate gap.

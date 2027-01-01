@@ -19,7 +19,7 @@ import type {
 } from "../../src/types.ts";
 import { UmpError } from "../../src/types.ts";
 import { recordVisibleForScope } from "../../src/policy.ts";
-import { rfc3339Timestamp } from "../../src/time.ts";
+import { matchesValidityAt, rfc3339Timestamp } from "../../src/time.ts";
 import {
   fromUmpId,
   toUmpId,
@@ -95,7 +95,13 @@ export class RecallStore implements MemoryStore {
   async search(req: RecallRequest): Promise<RecallResult[]> {
     // Resolve "now" once before any backend work so native prefiltering and
     // local filtering agree at a validity boundary.
-    const validAt = req.filter?.valid_at ?? (this.opts.now?.() ?? new Date()).toISOString();
+    const requestedAt = req.filter?.valid_at;
+    const validAt = requestedAt === undefined
+      ? (this.opts.now?.() ?? new Date()).toISOString()
+      : requestedAt;
+    const at = rfc3339Timestamp(validAt);
+    if (at === undefined) return [];
+
     const filter = { ...req.filter, valid_at: validAt };
     // We intentionally request enough ranked rows to remove ineligible hits
     // locally. A short lexical result is a legitimate no-match, never evidence
@@ -120,7 +126,7 @@ export class RecallStore implements MemoryStore {
       if (!recordVisibleForScope(record, req.scope)) continue;
       if (req.filter?.kind && !req.filter.kind.includes(record.kind)) continue;
       if (!statuses.includes(status)) continue;
-      if (!isValidAt(record, validAt)) continue;
+      if (!matchesValidityAt(record.time, at)) continue;
 
       const salience = record.lifecycle?.salience ?? memory.confidence;
       results.push({
@@ -231,17 +237,6 @@ export class RecallStore implements MemoryStore {
   async findDuplicate(): Promise<MemoryRecord | undefined> {
     return undefined;
   }
-}
-
-function isValidAt(record: MemoryRecord, validAt: string): boolean {
-  const at = rfc3339Timestamp(validAt);
-  const from = record.time.valid_from === undefined
-    ? Number.NEGATIVE_INFINITY
-    : rfc3339Timestamp(record.time.valid_from);
-  const to = record.time.valid_to === undefined || record.time.valid_to === null
-    ? Number.POSITIVE_INFINITY
-    : rfc3339Timestamp(record.time.valid_to);
-  return at !== undefined && from !== undefined && to !== undefined && from <= at && at <= to;
 }
 
 function needsTemporalPersistence(

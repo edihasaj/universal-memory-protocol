@@ -1,4 +1,5 @@
 import { MirrorStore } from "./mirror.ts";
+import { rfc3339Timestamp } from "../time.ts";
 import type { MemoryRecord, RecallRequest, RecallResult } from "../types.ts";
 
 export interface VectorMemoryClient {
@@ -48,6 +49,9 @@ export class VectorStore extends MirrorStore {
   }
 
   override async search(req: RecallRequest): Promise<RecallResult[]> {
+    const validAt = req.filter?.valid_at;
+    if (validAt !== undefined && rfc3339Timestamp(validAt) === undefined) return [];
+
     const limit = req.limit ?? this.opts.defaultLimit ?? 8;
     const vector = await this.opts.embed(req.query);
     const results = await this.client.search({

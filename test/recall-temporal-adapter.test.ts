@@ -209,21 +209,25 @@ describe("Recall temporal adapter retrieval", () => {
 
   it("rejects an invalid historical instant before calling the backend", async () => {
     const fixture = nativeBackend([row("current", "release channel")]);
+    const store = new RecallStore(fixture.backend, { owner: OWNER });
     const server = new UmpServer({
       name: "recall",
       version: "1.0.3",
-      store: new RecallStore(fixture.backend, { owner: OWNER }),
+      store,
     });
 
     for (const validAt of [
       "2026-02-30T00:00:00Z",
+      "2026-03-02",
       "2026-01-10T00:00:00.123456Z",
     ]) {
-      await expect(server.recall({
+      const request = {
         query: "release channel",
         scope: { owner: OWNER, project: "p" },
         filter: { valid_at: validAt },
-      })).rejects.toThrow("filter.valid_at must be a valid RFC 3339");
+      };
+      await expect(server.recall(request)).rejects.toThrow("filter.valid_at must be a valid RFC 3339");
+      await expect(store.search(request)).resolves.toEqual([]);
     }
     expect(fixture.compileRequests).toEqual([]);
   });

@@ -91,11 +91,27 @@ describe("persistent store adapters", () => {
     expect(res.results[0]?.record.id).toBe(id);
     expect(vector.lastSearch?.vector).toEqual([8]);
   });
+
+  it.each(["2026-02-30T00:00:00Z", "2026-03-02"])(
+    "returns no vector results for %s without calling the client",
+    async (validAt) => {
+      const vector = new FakeVector();
+      const store = await VectorStore.open(vector, { embed: embedCount });
+      await server(store).remember(draft("vector database memory"));
+
+      await expect(store.search({
+        query: "database",
+        scope: { owner: OWNER, project: "p" },
+        filter: { valid_at: validAt },
+      })).resolves.toEqual([]);
+      expect(vector.lastSearch).toBeUndefined();
+    },
+  );
 });
 
 afterEach(() => vi.useRealTimers());
 
-describe("InMemoryStore valid-time defaults", () => {
+describe("InMemoryStore valid-time searches", () => {
   const now = "2026-06-04T10:00:00.000Z";
 
   function record(
@@ -177,6 +193,33 @@ describe("InMemoryStore valid-time defaults", () => {
 
     await expect(ids(store, "2026-06-04T08:30:00Z")).resolves.toEqual(["historical"]);
     await expect(ids(store, "2026-06-04T11:30:00Z")).resolves.toEqual(["future"]);
+  });
+
+  it.each([
+    ["2026-02-30T00:00:00Z", []],
+    ["2026-03-02", []],
+    ["2026-03-01T23:59:59.999Z", []],
+    ["2026-03-02T01:00:00+01:00", ["bounded"]],
+    ["2026-03-02T00:00:01Z", ["bounded"]],
+    ["2026-03-02T00:00:01.001Z", []],
+  ])("matches a bounded record only for real instants within its window (%s)", async (validAt, expected) => {
+    const store = new InMemoryStore();
+    await store.put(record("bounded", {
+      valid_from: "2026-03-02T00:00:00Z",
+      valid_to: "2026-03-02T00:00:01Z",
+    }));
+
+    await expect(ids(store, validAt)).resolves.toEqual(expected);
+  });
+
+  it("does not match records with invalid validity bounds", async () => {
+    const store = new InMemoryStore();
+    await Promise.all([
+      store.put(record("bad-start", { valid_from: "2026-02-30T00:00:00Z" })),
+      store.put(record("bad-end", { valid_to: "2026-03-02" })),
+    ]);
+
+    await expect(ids(store, "2026-03-02T00:00:00Z")).resolves.toEqual([]);
   });
 });
 
