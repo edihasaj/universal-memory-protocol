@@ -13,7 +13,7 @@ import type {
   RecallResult,
 } from "./types.ts";
 import { recordVisibleForScope } from "./policy.ts";
-import { rfc3339Timestamp } from "./time.ts";
+import { matchesValidityAt, rfc3339Timestamp } from "./time.ts";
 
 /**
  * Internal write provenance. This is not part of the portable UMP wire record:
@@ -80,7 +80,9 @@ export class InMemoryStore implements MemoryStore {
   async search(req: RecallRequest): Promise<RecallResult[]> {
     // Capture one effective instant so validity and recency agree throughout
     // this search. An omitted valid_at means "now" (SPEC §3.2).
-    const validAt = req.filter?.valid_at ?? new Date().toISOString();
+    const validAt = req.filter?.valid_at;
+    const at = validAt === undefined ? Date.now() : rfc3339Timestamp(validAt);
+    if (at === undefined) return [];
     const limit = req.limit ?? 8;
     const wantKinds = req.filter?.kind;
     const wantStatus = req.filter?.status ?? ["active", "candidate"];
@@ -92,11 +94,11 @@ export class InMemoryStore implements MemoryStore {
       const status = record.lifecycle?.status ?? "active";
       if (!wantStatus.includes(status)) continue;
       if (wantKinds && !wantKinds.includes(record.kind)) continue;
-      if (!validAtMatches(record, validAt)) continue;
+      if (!matchesValidityAt(record.time, at)) continue;
 
       const similarity = jaccard(qTokens, tokenize(record.body.text));
       const scope_match = scopeMatch(record, req);
-      const recency = recencyScore(record, validAt);
+      const recency = recencyScore(record, at);
       const salience = record.lifecycle?.salience ?? 0.5;
       const provenance_depth = record.provenance?.evidence?.length ?? 0;
 
@@ -165,13 +167,6 @@ function scopeMatch(r: MemoryRecord, req: RecallRequest): number {
   return total === 0 ? 0.5 : hits / total;
 }
 
-function validAtMatches(r: MemoryRecord, at: string): boolean {
-  const t = Date.parse(at);
-  const from = r.time.valid_from ? Date.parse(r.time.valid_from) : -Infinity;
-  const to = r.time.valid_to ? Date.parse(r.time.valid_to) : Infinity;
-  return from <= t && t <= to;
-}
-
 /**
  * An undated write can merge only into an open default-shaped record that was
  * current at the incoming write's server-generated validity instant. This
@@ -193,11 +188,10 @@ function isDefaultOpenRecordAt(record: MemoryRecord, at: string): boolean {
 }
 
 
-function recencyScore(r: MemoryRecord, at: string): number {
-  const now = Date.parse(at);
+function recencyScore(r: MemoryRecord, at: number): number {
   const obs = Date.parse(r.time.observed ?? r.time.created);
   if (Number.isNaN(obs)) return 0;
-  const ageDays = Math.max(0, (now - obs) / 86_400_000);
+  const ageDays = Math.max(0, (at - obs) / 86_400_000);
   // half-life ~90 days
   return Math.pow(0.5, ageDays / 90);
 }

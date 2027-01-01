@@ -294,7 +294,10 @@ signals so the client can re-rank or explain.
 Retrieval is **engine-agnostic**: UMP standardizes the *interface and the signal
 names*, not the algorithm (vector, BM25, hybrid, graph-walk all conform). Servers
 SHOULD honor `valid_at` for point-in-time (bi-temporal) queries. The default
-`valid_at` is "now".
+`valid_at` is "now". An explicit `valid_at` must be a real RFC 3339 instant with
+a time and timezone. Invalid values never match a record. The reference server
+rejects them as invalid requests, and direct reference store searches return
+no results.
 
 ### 3.3 `remember`
 
