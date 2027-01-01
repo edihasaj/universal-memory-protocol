@@ -26,6 +26,27 @@ describe("filesystem importers", () => {
     expect(records[0]!.provenance.method).toBe("filesystem:claude");
   });
 
+  it.each([
+    ["LF", "", "\n"],
+    ["CRLF", "", "\r\n"],
+    ["LF with a UTF-8 BOM", "\uFEFF", "\n"],
+    ["CRLF with a UTF-8 BOM", "\uFEFF", "\r\n"],
+  ])("skips Markdown front matter (%s)", (_format, prefix, newline) => {
+    const body = ["# Decision", "Use Redis for cache.", "Keep the TTL short."].join(newline);
+    const frontmatter = ["---", "title: Cache notes", "tags: [cache]", "---", ""].join(newline);
+    const ctx = {
+      path: "notes.md",
+      kind: "generic_markdown",
+      scope: { owner: OWNER, visibility: "private" },
+    } as const;
+
+    const records = parseMarkdownMemory(`${prefix}${body}`, ctx);
+    expect(records.map((record) => record.body.text)).toEqual([
+      "Use Redis for cache.\nKeep the TTL short.",
+    ]);
+    expect(parseMarkdownMemory(`${prefix}${frontmatter}${body}`, ctx)).toEqual(records);
+  });
+
   it("imports AGENTS.md and generic Markdown directories", async () => {
     const dir = await mkdtemp(join(tmpdir(), "ump-import-"));
     try {
