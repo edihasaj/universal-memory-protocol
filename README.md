@@ -301,6 +301,9 @@ Supported source kinds:
 | `obsidian` | Obsidian-style vault folders and notes. |
 | `generic_markdown` | Any Markdown file or directory. |
 
+Markdown import skips leading `---` front matter with LF or CRLF line endings,
+including files that start with a UTF-8 byte-order mark.
+
 Importers emit UMP `MemoryDraft` records with source provenance such as
 `filesystem:claude`. They are migration bridges, not protocol requirements.
 

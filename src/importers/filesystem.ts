@@ -153,8 +153,9 @@ async function collectMarkdownFiles(root: string): Promise<string[]> {
 }
 
 function stripFrontmatter(text: string): string {
-  if (!text.startsWith("---\n")) return text;
-  const end = text.indexOf("\n---", 4);
+  const opening = /^\uFEFF?---\r?\n/.exec(text);
+  if (!opening) return text;
+  const end = text.indexOf("\n---", opening[0].length);
   return end === -1 ? text : text.slice(end + 4);
 }
 
